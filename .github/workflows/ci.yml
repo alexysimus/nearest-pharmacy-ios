@@ -1,0 +1,108 @@
+name: CI
+
+"on":
+  push:
+    branches: [main, 'feat/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUNDLE_ID: com.daocongthanh.nearestpharmacy
+  SCHEME: NearestPharmacy
+
+jobs:
+  shared-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run shared Python contract tests
+        run: python -m unittest discover -s shared/reference -v
+
+  build-and-test:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check if project.yml exists
+        id: check_ios
+        run: |
+          if [ -f project.yml ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Show toolchain
+        if: steps.check_ios.outputs.exists == 'true'
+        run: |
+          sw_vers
+          xcodebuild -version
+
+      - name: Generate Xcode project from project.yml
+        if: steps.check_ios.outputs.exists == 'true'
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Pick an available iPhone simulator
+        id: simulator
+        if: steps.check_ios.outputs.exists == 'true'
+        run: |
+          udid="$(xcrun simctl list devices available --json | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          candidates = [
+              device
+              for runtime in sorted(devices, reverse=True)
+              if "iOS" in runtime
+              for device in devices[runtime]
+              if device.get("isAvailable") and device["name"].startswith("iPhone")
+          ]
+          print(candidates[0]["udid"])
+          ')"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+          echo "Using simulator $udid"
+
+      - name: Build and run tests
+        if: steps.check_ios.outputs.exists == 'true'
+        run: |
+          xcodebuild test \
+            -project NearestPharmacy.xcodeproj \
+            -scheme "$SCHEME" \
+            -configuration Debug \
+            -destination "id=${{ steps.simulator.outputs.udid }}" \
+            -derivedDataPath build \
+            -resultBundlePath TestResults.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Launch app and take a screenshot
+        if: success() && steps.check_ios.outputs.exists == 'true'
+        run: |
+          udid="${{ steps.simulator.outputs.udid }}"
+          xcrun simctl boot "$udid" || true
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" \
+            build/Build/Products/Debug-iphonesimulator/NearestPharmacy.app
+          xcrun simctl launch "$udid" "$BUNDLE_ID"
+          sleep 3
+          xcrun simctl io "$udid" screenshot screenshot.png
+
+      - name: Upload screenshot and test results
+        if: always() && steps.check_ios.outputs.exists == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-results
+          path: |
+            screenshot.png
+            TestResults.xcresult
+          if-no-files-found: ignore

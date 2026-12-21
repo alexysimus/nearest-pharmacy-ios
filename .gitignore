@@ -1,0 +1,35 @@
+# Secrets & private keys (never commit)
+*.pem
+*.key
+*.p12
+*.pfx
+*.env
+.env.*
+!*env.example
+id_ed25519*
+id_rsa*
+
+# Private local notes (keep out of repo)
+*.local.*
+
+# Generated Xcode project (source of truth is project.yml)
+*.xcodeproj
+*.xcworkspace
+build/
+DerivedData/
+*.xcresult
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# OS / Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
